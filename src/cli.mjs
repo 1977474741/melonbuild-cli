@@ -150,7 +150,7 @@ async function main() {
   console.error('正在获取'+(command==='node-ast'?' AST':'摘要')+'……');
   const result=await api('/api/cli/v1/conversions',body);
   if(command==='node-ast') {
-    if(result.astVersion!=='1')throw new CliError('AST_VERSION_UNSUPPORTED','AST 格式已更新，请升级 melonbuild-cli。');
+    if(result.astVersion!=='1')throw new CliError('AST_VERSION_UNSUPPORTED','AST 格式已更新，请升级 @melonbuild/cli（npm i -g @melonbuild/cli）。');
     const ast=validateAst(JSON.parse(result.ast));
     if(source)await atomicWrite(source,JSON.stringify(ast),{overwrite:!!flags.overwrite,privateFile:true});
     await writeAst(ast,{output,format,imageDir,overwrite:flags.overwrite,source,quiet:!!flags.quiet});

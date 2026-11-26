@@ -14,11 +14,13 @@
 需要 Node.js **22.15.0 或更高版本**。
 
 ```sh
-npm i -g melonbuild-cli
+npm i -g @melonbuild/cli
 melonbuild --help
 ```
 
 登录和设计稿转换需要连接 MelonBuild 在线服务；已有 AST 时，图片下载可在本地单独执行。
+
+> 本包原名 `melonbuild-cli`，自 0.1.2 起改名为 `@melonbuild/cli`，命令名 `melonbuild` 不变。已全局安装旧包的用户执行 `npm rm -g melonbuild-cli && npm i -g @melonbuild/cli` 即可。
 
 配合 AI 编程工具使用时，可再安装 MelonBuild skill：`npx melonbuild-skill`。
 

@@ -17,7 +17,8 @@ test('source can build and run from a repository path containing spaces and Chin
   await symlink(join(root,'node_modules'),join(directory,'node_modules'),process.platform==='win32'?'junction':'dir');
   await exec(process.execPath,[join(directory,'scripts','build.mjs')],{cwd:directory});
   const result=await exec(process.execPath,[join(directory,'dist','cli.mjs'),'--version'],{cwd:directory});
-  assert.match(result.stdout,/^0\.1\.0\s*$/);
+  const {version}=JSON.parse(await readFile(join(root,'package.json'),'utf8'));
+  assert.equal(result.stdout.trim(),version);
  }finally{await rm(directory,{recursive:true,force:true});}
 });
 test('exclusive output falls back when the filesystem rejects hard links and still protects an existing file',async()=>{
