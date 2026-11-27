@@ -5,8 +5,13 @@ globalThis.fetch=async(input,options)=>{
  const url=new URL(input);if(process.env.CLI_TEST_LOG)appendFileSync(process.env.CLI_TEST_LOG,url.origin+url.pathname+'\n');
  if(url.origin==='https://s3-alpha.figma.com'){if(options.headers?.authorization)throw new Error('Credential leaked to CDN');return new Response('<svg/>',{headers:{'content-type':'image/svg+xml'}});}
  if(url.origin!=='https://www.melonbuild.com')throw new Error('Unexpected host');
- if(url.pathname==='/api/cli/auth/start')return Response.json({deviceCode:'d'.repeat(43),userCode:'ABCD123456',verificationUri:url.origin+'/api/cli/authorize',expiresIn:600,interval:5});
- if(url.pathname==='/api/cli/auth/token')return Response.json({status:'approved',token,expiresAt:new Date(Date.now()+86400000).toISOString()});
+ if(url.pathname==='/api/cli/auth/start')return Response.json({deviceCode:'d'.repeat(43),userCode:'ABCD123456',verificationUri:url.origin+'/api/cli/authorize',expiresIn:600,interval:5,...(process.env.CLI_TEST_DEVICE_NAME?{deviceNamesSupported:true}:{})});
+ if(url.pathname==='/api/cli/auth/token'){
+  const body=JSON.parse(options.body),expected=process.env.CLI_TEST_DEVICE_NAME;
+  if(expected?(body.deviceName!==expected||options.headers.authorization!=='Bearer '+token):body.deviceName!==undefined)
+   return Response.json({error:{message:'Unexpected device name or previous credential.'}},{status:400});
+  return Response.json({status:'approved',token,expiresAt:new Date(Date.now()+86400000).toISOString()});
+ }
  if(options.headers.authorization!=='Bearer '+token)throw new Error('Missing platform credential');
  if(url.pathname.endsWith('/account'))return Response.json({actor:{displayName:'Fixture User',tier:'free'},freeQuota:{remaining,limit:10},freeAstMaxBytes:remaining?100000:30000,afterTrialAstMaxBytes:30000,subscriptionUrl:url.origin+'/subscribe'});
  if(url.pathname.endsWith('/logout')){const body=JSON.parse(options.body);if(body.all!==undefined&&body.all!==true)throw new Error('Invalid revocation request');return Response.json({ok:true});}

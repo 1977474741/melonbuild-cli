@@ -36,6 +36,14 @@ test('built CLI browser login stores platform token and logout revokes it; quota
   await run(directory,['logout']);await assert.rejects(access(join(directory,'credential.json')));
  }finally{await rm(directory,{recursive:true,force:true});}
 });
+test('CLI re-login sends the chosen name and previous same-origin credential when supported',async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'melonbuild-device-name-'));
+ try {
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  const result=await run(directory,['login','--no-browser','--device-name','办公电脑'],{CLI_TEST_DEVICE_NAME:'办公电脑'});
+  assert.match(result.stderr,/登录成功/);
+ }finally{await rm(directory,{recursive:true,force:true});}
+});
 
 test('CLI distinguishes the 100 KB trial from 30 KB access after trial and still accepts a successful AST at zero',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'melonbuild-cli-trial-'));
@@ -82,7 +90,7 @@ test('resource limit errors preserve the observed amount, specific maximum and a
   await assert.rejects(run(directory,['whoami']));
   await run(directory,['node-ast','Abc123','1:2','--dev'],{CLI_TEST_DEV:'1'});
   await run(directory,['node-summary','Abc123','1:2','--dev'],{CLI_TEST_DEV:'1'});
-  assert.doesNotMatch((await run(directory,['--help'])).stdout,/--dev/);
+  assert.doesNotMatch((await run(directory,['--help'])).stdout,/(?:^|\s)--dev(?:\s|$)/);
   await run(directory,['logout','--dev']);await assert.rejects(access(join(directory,'dev','credential.json')));
  }finally{await rm(directory,{recursive:true,force:true});}
 });

@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
+import {hostname} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
 import {CliError,createApi,apiOrigin,DEFAULT_ORIGIN} from './api.mjs';
 import {configDirectory,loadCredential,saveCredential,clearCredential,atomicWrite,preflight} from './storage.mjs';
@@ -15,7 +16,7 @@ let machine=false;
 const help=`MelonBuild CLI ${version}
 
 用法：
-  melonbuild login [--no-browser]
+  melonbuild login [--no-browser] [--device-name <name>]
   melonbuild whoami [--json]
   melonbuild logout [--all]
   melonbuild node-ast <Figma链接> --output ast.json --image-dir ./public/images
@@ -37,6 +38,7 @@ const help=`MelonBuild CLI ${version}
   --overwrite                允许覆盖指定输出文件
   --json                     账号信息/错误使用 JSON
   --no-browser               登录时手动打开授权链接
+  --device-name <name>       账户页显示的设备名称，默认使用本机名称
   --version, --help
 
 免费试用：与网站共用累计 10 次，每次完整 AST 最多 100 KB。
@@ -73,13 +75,14 @@ async function main() {
   const {values:flags,positionals}=parseArgs({allowPositionals:true,options:{
     help:{type:'boolean',short:'h'},version:{type:'boolean',short:'v'},json:{type:'boolean'},output:{type:'string',short:'o'},format:{type:'string'},
     'image-dir':{type:'string'},'image-local-path':{type:'string'},'image-source':{type:'string'},reuse:{type:'string'},'reuse-meta':{type:'boolean'},
-    'with-ids':{type:'boolean'},'image-scale':{type:'string'},quiet:{type:'boolean',short:'q'},'no-styles':{type:'boolean'},'force-refresh':{type:'boolean'},overwrite:{type:'boolean'},'no-browser':{type:'boolean'},all:{type:'boolean'},dev:{type:'boolean'},
+    'with-ids':{type:'boolean'},'image-scale':{type:'string'},quiet:{type:'boolean',short:'q'},'no-styles':{type:'boolean'},'force-refresh':{type:'boolean'},overwrite:{type:'boolean'},'no-browser':{type:'boolean'},'device-name':{type:'string'},all:{type:'boolean'},dev:{type:'boolean'},
   }});
   machine=!!flags.json;
   if(flags.version){console.log(version);return;}
   const command=positionals.shift();if(flags.help||!command){console.log(help);return;}
   if(!['login','logout','whoami','status','node-ast','node-summary','download-images'].includes(command))throw new CliError('UNKNOWN_COMMAND','未知命令：'+command+'。使用 --help 查看帮助。');
   if(flags.all&&command!=='logout')throw new CliError('INVALID_OPTIONS','--all 仅用于 logout。');
+  if(flags['device-name']!==undefined&&command!=='login')throw new CliError('INVALID_OPTIONS','--device-name 仅用于 login。');
   const output=flags.output?resolve(flags.output):undefined,format=flags.format??'json';
   const imageDir=flags['image-dir']??flags['image-local-path'];
   if(flags['image-dir']&&flags['image-local-path']&&resolve(flags['image-dir'])!==resolve(flags['image-local-path']))throw new CliError('INVALID_OPTIONS','图片目录参数不一致。');
@@ -100,14 +103,26 @@ async function main() {
     const ast=validateAst(JSON.parse(await readFile(source,'utf8')));
     await writeAst(ast,{output,format,imageDir,overwrite:flags.overwrite,source,quiet:!!flags.quiet});return;
   }
-  const saved=command==='login'?null:await loadCredential(directory),origin=apiOrigin(process.env.MELONBUILD_API_URL??saved?.origin??DEFAULT_ORIGIN);
+  const saved=command==='login'?await loadCredential(directory).catch(()=>null):await loadCredential(directory);
+  const origin=apiOrigin(process.env.MELONBUILD_API_URL??(command==='login'?DEFAULT_ORIGIN:saved?.origin??DEFAULT_ORIGIN));
   if(command==='login') {
     if(positionals.length)throw new CliError('INVALID_OPTIONS','login 不接受位置参数。');
+    const custom=flags['device-name']?.trim();
+    const deviceControls=/[\p{Cc}\u202a-\u202e\u2066-\u2069]/u;
+    if(custom!==undefined&&(!custom||[...custom].length>64||deviceControls.test(custom)))
+      throw new CliError('INVALID_OPTIONS','设备名称须为 1–64 个字符，且不能包含控制字符。');
+    const systemName=hostname().split('.')[0].replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu,'').trim();
+    const deviceName=custom??([...systemName].slice(0,64).join('')||'CLI');
     const api=createApi(origin,{signal:controller.signal});
     const codeVerifier=randomBytes(32).toString('base64url'),codeChallenge=createHash('sha256').update(codeVerifier).digest('base64url');
     const pending=await api('/api/cli/auth/start',{codeChallenge},{timeoutMs:30000});
     const verification=new URL(pending.verificationUri);
     if(verification.origin!==origin||verification.pathname!=='/api/cli/authorize'||!/^[A-F0-9]{10}$/.test(pending.userCode)||!/^[A-Za-z0-9_-]{43}$/.test(pending.deviceCode))throw new CliError('INVALID_RESPONSE','服务返回的登录信息无效。');
+    const named=pending.deviceNamesSupported===true;
+    if(custom!==undefined&&!named)throw new CliError('CLI_DEVICE_NAMES_UNAVAILABLE','此服务暂不支持设置 CLI 设备名称。');
+    const priorToken=named&&saved?.origin===origin&&/^mb_cli_[A-Za-z0-9_-]{43}$/.test(saved.token)&&Date.parse(saved.expiresAt)>Date.now()
+      ?saved.token:undefined;
+    const exchangeApi=priorToken?createApi(origin,{token:priorToken,signal:controller.signal}):api;
     verification.hash=new URLSearchParams({code:pending.userCode,...(flags.dev?{clientMode:'dev'}:{})}).toString();
     console.error('请打开：'+verification.href+'\n终端登录码：'+pending.userCode+'\n核对浏览器登录码后确认。');
     if(!flags['no-browser'])openBrowser(verification.href);
@@ -115,7 +130,7 @@ async function main() {
     while(Date.now()<deadline) {
       await delay(interval*1000,undefined,{signal:controller.signal});
       let result;
-      try{result=await api('/api/cli/auth/token',{deviceCode:pending.deviceCode,codeVerifier},{timeoutMs:30000});}
+      try{result=await exchangeApi('/api/cli/auth/token',{deviceCode:pending.deviceCode,codeVerifier,...(named?{deviceName}:{})},{timeoutMs:30000});}
       catch(e){if(e.code==='NETWORK_ERROR'){console.error('连接中断，继续等待登录结果……');continue;}throw e;}
       if(result.status==='pending'||result.status==='slow_down'){interval=Math.max(5,Math.min(30,Number(result.interval)||5));continue;}
       if(result.status!=='approved'||!/^mb_cli_[A-Za-z0-9_-]{43}$/.test(result.token))throw new CliError('INVALID_RESPONSE','登录结果无效。');

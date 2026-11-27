@@ -59,6 +59,14 @@ melonbuild login --no-browser
 melonbuild logout
 ```
 
+账户页的「命令行登录设备」默认显示本机名称。登录时可指定一个容易辨认的名称：
+
+```sh
+melonbuild login --device-name "办公电脑"
+```
+
+个人 Pro 最多保留 3 个有效 CLI 登录。名额满时，可在账户页退出一台设备。同一设备重新登录同一账号会更新原有登录。
+
 如需撤销该账号全部设备上的 CLI 登录凭据：
 
 ```sh
