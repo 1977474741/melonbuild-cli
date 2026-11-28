@@ -51,7 +51,7 @@ test('CLI distinguishes the 100 KB trial from 30 KB access after trial and still
   await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
   const trial=await run(directory,['whoami']);assert.match(trial.stdout,/100 KB/);assert.doesNotMatch(trial.stdout,/试用已用完/);
   const after=await run(directory,['whoami'],{CLI_TEST_AFTER_TRIAL:'1'});assert.match(after.stdout,/试用已用完.*30 KB/);assert.doesNotMatch(after.stdout,/100 KB/);
-  const ast=await run(directory,['node-ast','Abc123','1:2'],{CLI_TEST_AFTER_TRIAL:'1'});assert.ok(JSON.parse(ast.stdout).nodes);assert.match(ast.stderr,/后续仍可免费获取不超过 30 KB/);
+  const ast=await run(directory,['node-ast','Abc123','1:2'],{CLI_TEST_AFTER_TRIAL:'1'});assert.ok(JSON.parse(ast.stdout).nodes);assert.match(ast.stderr,/后续 AST 不超过 30 KB 的设计仍可免费获取 AST 或生成 HTML/);
   const help=await run(directory,['--help']);assert.match(help.stdout,/每次完整 AST 最多 100 KB/);assert.match(help.stdout,/10 次用完后.*30 KB/);
  }finally{await rm(directory,{recursive:true,force:true});}
 });
@@ -105,5 +105,23 @@ test('--image-scale is validated locally and forwarded only when it is not the a
   const [fixed,auto]=(await readFile(bodies,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
   assert.equal(fixed.imageScale,1);assert.equal('imageScale' in auto,false);
   await assert.rejects(run(directory,['node-ast','Abc123','1:2','--image-scale','5']),e=>e.code===1&&/只接受 1、2、3、4 或 auto/.test(e.stderr));
+ }finally{await rm(directory,{recursive:true,force:true});}
+});
+test('node-html writes a standalone page; --image-dir downloads only image references and rewrites them to local paths',async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'melonbuild html 中文-'));
+ try {
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  const bodies=join(directory,'bodies.log');
+  const remote=await run(directory,['node-html','Abc123','1:2'],{CLI_TEST_BODY:bodies});
+  assert.match(remote.stdout,/<img src="https:\/\/s3-alpha\.figma\.com\/icon\.svg\?a=1&amp;b=2">/);assert.match(remote.stderr,/临时链接/);
+  assert.deepEqual(JSON.parse((await readFile(bodies,'utf8')).trim()).outputs,['html']);
+  const output=join(directory,'site','page.html'),images=join(directory,'site','img dir');
+  const local=await run(directory,['node-html','Abc123','1:2','--output',output,'--image-dir',images]);
+  const html=await readFile(output,'utf8');
+  assert.match(html,/<img src="\.\/img%20dir\/icon-image-[a-f0-9]{8}\.svg">/);
+  assert.match(html,/url\(\.\/img%20dir\/icon-image-[a-f0-9]{8}\.svg\)/);
+  assert.match(html,/<p>https:\/\/www\.figma\.com\/design\/Abc123<\/p>/);
+  assert.match(local.stderr,/Inter/);assert.doesNotMatch(local.stderr,/临时链接/);
+  await assert.rejects(run(directory,['node-html','Abc123','1:2','--output',output]),e=>e.code===1);
  }finally{await rm(directory,{recursive:true,force:true});}
 });

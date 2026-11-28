@@ -159,12 +159,33 @@ async function download(url,{fetchImpl,signal,maxImageBytes}) {
   }
   throw new CliError('IMAGE_REDIRECT','图片重定向次数过多。');
 }
-export async function localizeImages(ast,{imageDir,output,manifestPath,fetchImpl=fetch,signal,onProgress=()=>{},maxImageBytes=64*1024*1024,maxTotalBytes=512*1024*1024}) {
+export async function localizeImages(ast,options) {
+  const local=await downloadImages(imageLinks(ast),imageNames(ast),options);
+  return {...local,ast:replaceLinks(ast,local.replacements)};
+}
+// HTML 中图片只出现在 src 属性（&amp; 转义）和 CSS url() 里；正文里的链接文字不动
+const HTML_IMAGE=/(\bsrc=["']|url\(\s*["']?)(https:\/\/[^\s"'<>\\)]+)/g;
+export function htmlImageLinks(html) {
+  const links=new Set();
+  for(const [,,raw] of html.matchAll(HTML_IMAGE)) {
+    const url=raw.replaceAll('&amp;','&');
+    try{assetUrl(url);links.add(url);}catch{}
+  }
+  return [...links];
+}
+export async function localizeHtmlImages(html,options) {
+  const local=await downloadImages(htmlImageLinks(html),new Map(),options);
+  // 本地路径逐段编码，放进属性和未加引号的 CSS url() 都安全
+  const safe=path=>path.split('/').map(part=>part==='.'||part==='..'?part:encodeURIComponent(part).replace(/[()']/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase())).join('/');
+  const result=html.replace(HTML_IMAGE,(whole,prefix,raw)=>{const path=local.replacements.get(raw.replaceAll('&amp;','&'));return path?prefix+safe(path):whole;});
+  return {...local,html:result};
+}
+async function downloadImages(urls,names,{imageDir,output,manifestPath,fetchImpl=fetch,signal,onProgress=()=>{},maxImageBytes=64*1024*1024,maxTotalBytes=512*1024*1024}) {
   const directory=resolve(imageDir),base=output?dirname(resolve(output)):process.cwd();
   await mkdir(directory,{recursive:true});
   manifestPath??=join(directory,'.melonbuild-assets.json');
   let previous={};try{previous=JSON.parse(await readFile(manifestPath,'utf8')).assets??{};}catch{}
-  const png=createPngOptimizer(),urls=imageLinks(ast),names=imageNames(ast),assets={},failed=[],replacements=new Map(),written=new Set();let cursor=0,totalBytes=0;
+  const png=createPngOptimizer(),assets={},failed=[],replacements=new Map(),written=new Set();let cursor=0,totalBytes=0;
   const worker=async()=>{
     while(cursor<urls.length) {
       if(signal?.aborted)throw new CliError('CANCELED','图片下载已取消。');
@@ -227,5 +248,5 @@ export async function localizeImages(ast,{imageDir,output,manifestPath,fetchImpl
     }
   }
   finally{await png.close();await atomicWrite(manifestPath,JSON.stringify({version:1,assets:{...previous,...assets},failed},null,2)+'\n',{overwrite:true,privateFile:true});}
-  return {ast:replaceLinks(ast,replacements),total:urls.length,downloaded:replacements.size,failed,manifestPath,assets};
+  return {replacements,total:urls.length,downloaded:replacements.size,failed,manifestPath,assets};
 }

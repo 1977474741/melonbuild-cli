@@ -8,7 +8,7 @@ import {hostname} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
 import {CliError,createApi,apiOrigin,DEFAULT_ORIGIN} from './api.mjs';
 import {configDirectory,loadCredential,saveCredential,clearCredential,atomicWrite,preflight} from './storage.mjs';
-import {localizeImages,imageLinks} from './assets.mjs';
+import {localizeImages,imageLinks,localizeHtmlImages,htmlImageLinks} from './assets.mjs';
 const version=typeof MELONBUILD_VERSION==='undefined'?'0.1.0-dev':MELONBUILD_VERSION;
 const controller=new AbortController();
 process.once('SIGINT',()=>controller.abort());process.once('SIGTERM',()=>controller.abort());
@@ -22,12 +22,13 @@ const help=`MelonBuild CLI ${version}
   melonbuild node-ast <Figma链接> --output ast.json --image-dir ./public/images
   melonbuild node-ast <fileKey> <nodeId> [选项]
   melonbuild node-summary <Figma链接> --output summary.json
+  melonbuild node-html <Figma链接> --output page.html --image-dir ./images
   melonbuild download-images <ast.remote.json> --image-dir ./images --output ast.json
 
 选项：
   -o, --output <file>          保存结果；省略时正文写 stdout
   --format json               固定保存紧凑 JSON（可省略）
-  --image-dir <directory>     在本机下载 AST 引用的图片并改写路径
+  --image-dir <directory>     在本机下载 AST / HTML 引用的图片并改写路径
   --image-local-path <dir>    --image-dir 的别名
   --image-source remote|local 未指定目录时默认保留远端链接
   --reuse exact|none|params|slots|components
@@ -35,6 +36,9 @@ const help=`MelonBuild CLI ${version}
   --image-scale 1|2|3|4|auto  含照片的整组图片按 PNG 渲染的倍率；auto（默认）按屏幕宽度自动选
   --reuse-meta --with-ids --no-styles
   --force-refresh            重新生成；试用期间成功后扣一次
+
+node-html：生成高还原度的结构化静态 HTML（样式内联，单个文件）。
+不加 --image-dir 时保留 Figma 临时图片链接，链接过期后图片无法显示。
   --overwrite                允许覆盖指定输出文件
   --json                     账号信息/错误使用 JSON
   --no-browser               登录时手动打开授权链接
@@ -42,11 +46,13 @@ const help=`MelonBuild CLI ${version}
   --version, --help
 
 免费试用：与网站共用累计 10 次，每次完整 AST 最多 100 KB。
-10 次用完后，仍可免费获取不超过 30 KB 的完整 AST（紧凑 JSON，含图片链接）。
+10 次用完后，AST 不超过 30 KB 的设计仍可免费获取 AST 或生成 HTML（按紧凑 JSON 计，含图片链接）。
+node-html 同样按这份设计的 AST 体积计限。
 图片二进制由本机下载，不计入 AST 大小。
 图片作为资源引用；类型、字节数和 SVG 内嵌图片标记见下载清单。
 请用图像工具查看图片，避免把 SVG 源码或 base64 读入模型上下文。
 有效服务端结果缓存命中不扣次数；补下载图片不调用 AST 接口。
+node-summary 设计摘要不限次数，不占试用额度。
 订阅：${DEFAULT_ORIGIN}/subscribe
 `;
 function openBrowser(url) {
@@ -80,7 +86,7 @@ async function main() {
   machine=!!flags.json;
   if(flags.version){console.log(version);return;}
   const command=positionals.shift();if(flags.help||!command){console.log(help);return;}
-  if(!['login','logout','whoami','status','node-ast','node-summary','download-images'].includes(command))throw new CliError('UNKNOWN_COMMAND','未知命令：'+command+'。使用 --help 查看帮助。');
+  if(!['login','logout','whoami','status','node-ast','node-summary','node-html','download-images'].includes(command))throw new CliError('UNKNOWN_COMMAND','未知命令：'+command+'。使用 --help 查看帮助。');
   if(flags.all&&command!=='logout')throw new CliError('INVALID_OPTIONS','--all 仅用于 logout。');
   if(flags['device-name']!==undefined&&command!=='login')throw new CliError('INVALID_OPTIONS','--device-name 仅用于 login。');
   const output=flags.output?resolve(flags.output):undefined,format=flags.format??'json';
@@ -94,7 +100,7 @@ async function main() {
   if(flags['image-source']&&!['remote','local'].includes(flags['image-source']))throw new CliError('INVALID_OPTIONS','--image-source 支持 remote 或 local。');
   if(flags['image-source']==='local'&&!imageDir)throw new CliError('IMAGE_DIR_REQUIRED','本地图片需要指定 --image-dir。');
   if(flags['image-source']==='remote'&&imageDir)throw new CliError('INVALID_OPTIONS','已指定下载目录，请移除 --image-source remote。');
-  if(['node-ast','node-summary','download-images'].includes(command)&&output)await preflight(output,flags.overwrite);
+  if(['node-ast','node-summary','node-html','download-images'].includes(command)&&output)await preflight(output,flags.overwrite);
   const directory=flags.dev?join(configDirectory(),'dev'):configDirectory();
   if(command==='download-images') {
     if(positionals.length!==1||!imageDir)throw new CliError('INVALID_OPTIONS','用法：download-images <ast.remote.json> --image-dir <目录> [--output <文件>]。');
@@ -150,11 +156,11 @@ async function main() {
   if(['whoami','status'].includes(command)) {
     const data=await api('/api/cli/v1/account');
     if(machine)console.log(JSON.stringify(data));
-    else console.log('账号：'+(data.actor.displayName||data.actor.userId)+'\n权限：'+data.actor.tier+'\n'+(data.freeQuota?'累计免费次数：'+data.freeQuota.remaining+' / '+data.freeQuota.limit+'\n'+(data.freeQuota.remaining>0?'试用期间完整 AST 上限：100 KB':'试用已用完，仍可免费获取不超过 30 KB 的完整 AST'):'会员账号')+'\n订阅：'+data.subscriptionUrl);
+    else console.log('账号：'+(data.actor.displayName||data.actor.userId)+'\n权限：'+data.actor.tier+'\n'+(data.freeQuota?'累计免费次数：'+data.freeQuota.remaining+' / '+data.freeQuota.limit+'\n'+(data.freeQuota.remaining>0?'试用期间每次 AST 上限：100 KB（node-html 同样适用）':'试用已用完，AST 不超过 30 KB 的设计仍可免费获取 AST 或生成 HTML'):'会员账号')+'\n订阅：'+data.subscriptionUrl);
     return;
   }
   const url=target(positionals);
-  const body={url,outputs:[command==='node-ast'?'ast':'summary'],format:'json',...(flags.dev?{clientMode:'dev'}:{}),...(flags['force-refresh']?{forceRefresh:true}:{})};
+  const body={url,outputs:[command==='node-ast'?'ast':command==='node-html'?'html':'summary'],format:'json',...(flags.dev?{clientMode:'dev'}:{}),...(flags['force-refresh']?{forceRefresh:true}:{})};
   if(command==='node-ast')Object.assign(body,{reuse:flags.reuse??'exact',includeStyles:!flags['no-styles'],reuseMeta:!!flags['reuse-meta'],withIds:!!flags['with-ids'],...(flags['image-scale']&&flags['image-scale']!=='auto'?{imageScale:Number(flags['image-scale'])}:{})});
   // Check local destinations before requesting a potentially chargeable generation.
   let source;
@@ -162,26 +168,47 @@ async function main() {
     source=output?output+'.remote.json':join(resolve(imageDir),'melonbuild.remote.json');
     await preflight(source,flags.overwrite);await preflight(join(resolve(imageDir),'.melonbuild-write-check'),true);
   }
-  console.error('正在获取'+(command==='node-ast'?' AST':'摘要')+'……');
+  if(command==='node-html'&&imageDir)await preflight(join(resolve(imageDir),'.melonbuild-write-check'),true);
+  console.error('正在'+(command==='node-ast'?'获取 AST':command==='node-html'?'生成静态 HTML':'获取摘要')+'……');
   const result=await api('/api/cli/v1/conversions',body);
   if(command==='node-ast') {
     if(result.astVersion!=='1')throw new CliError('AST_VERSION_UNSUPPORTED','AST 格式已更新，请升级 @melonbuild/cli（npm i -g @melonbuild/cli）。');
     const ast=validateAst(JSON.parse(result.ast));
     if(source)await atomicWrite(source,JSON.stringify(ast),{overwrite:!!flags.overwrite,privateFile:true});
     await writeAst(ast,{output,format,imageDir,overwrite:flags.overwrite,source,quiet:!!flags.quiet});
+  }else if(command==='node-html') {
+    if(typeof result.html!=='string')throw new CliError('INVALID_RESPONSE','服务未返回 HTML。');
+    await writeHtml(result.html,{output,imageDir,overwrite:flags.overwrite,quiet:!!flags.quiet});
+    for(const warning of result.report?.warnings??[])console.error('提示：'+warning);
+    if(result.report?.fonts?.length)console.error('页面使用的字体：'+result.report.fonts.join('、')+'。本机未安装时会用相近字体显示。');
   }else {
     if(typeof result.summary!=='string')throw new CliError('INVALID_RESPONSE','服务未返回摘要。');
     await emit(JSON.stringify(JSON.parse(result.summary)),output,flags.overwrite);
   }
   if(result.freeQuota) {
     console.error('累计免费次数剩余：'+result.freeQuota.remaining+' / '+result.freeQuota.limit);
-    if(result.freeQuota.remaining===0)console.error('免费试用已用完，后续仍可免费获取不超过 30 KB 的完整 AST。');
+    if(result.freeQuota.remaining===0)console.error('免费试用已用完，后续 AST 不超过 30 KB 的设计仍可免费获取 AST 或生成 HTML。');
   }
   if(result.cache?.hit)console.error('服务端结果缓存命中，本次不扣次数。');
 }
 async function emit(content,output,overwrite) {
   if(output){await atomicWrite(output,content,{overwrite:!!overwrite});console.error('已保存：'+output);}
   else await new Promise((resolve,reject)=>process.stdout.write(content,e=>e?reject(e):resolve()));
+}
+async function writeHtml(html,{output,imageDir,overwrite,quiet}) {
+  let local;
+  if(imageDir) {
+    console.error('在本机下载 '+htmlImageLinks(html).length+' 张去重图片……');
+    local=await localizeHtmlImages(html,{imageDir,output,signal:controller.signal,
+      onProgress:info=>{if(info.ok&&!quiet)console.error((info.restored?'已复用：':'已下载：')+info.file);}});
+    html=local.html;
+    console.error('图片已保存：'+new Set(Object.values(local.assets).map(asset=>asset.file)).size+' 个文件。');
+  }else if(htmlImageLinks(html).length)console.error('图片使用 Figma 临时链接，过期后无法显示；加 --image-dir 可下载到本地。');
+  await emit(html,output,overwrite);
+  if(local?.failed.length) {
+    console.error('图片下载失败 '+local.failed.length+' 张；失败项保留远端链接。详情：'+local.manifestPath+'\n重新运行同一命令即可补下载，已下载的图片会复用；服务端结果缓存命中时不扣次数。');
+    process.exitCode=4;
+  }
 }
 async function writeAst(ast,{output,format,imageDir,overwrite,source,quiet}) {
   let local;

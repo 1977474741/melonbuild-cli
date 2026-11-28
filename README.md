@@ -4,6 +4,7 @@
 
 - 使用 Figma 账号登录。
 - 获取完整 AST 或设计摘要，输出为紧凑 JSON。
+- 快速生成高还原度的结构化静态 HTML。
 - 下载图片，并将 AST 中的图片引用改为本地路径。
 - 独立重试图片下载，复用已下载的资源。
 
@@ -138,6 +139,18 @@ PNG 下载后会做无损压缩（oxipng）：格式不变、逐像素一致，�
 
 原始图片链接过期后，需要重新获取 AST。CLI 不会因图片下载失败而自动重新生成。
 
+## 生成静态 HTML
+
+```sh
+melonbuild node-html \
+  'https://www.figma.com/design/FILEKEY?node-id=12-34' \
+  --output ./site/index.html --image-dir ./site/images
+```
+
+快速生成高还原度的结构化静态 HTML：样式内联，单个文件，直接用浏览器打开。加 `--image-dir` 时图片下载到本地并改成相对路径；不加时保留 Figma 临时图片链接，链接过期后图片无法显示。与网站在线预览共用生成次数和结果缓存，缓存命中不扣次数。免费账号按这份设计的 AST 体积计限，与 `node-ast` 一致：试用期间每次不超过 100 KB，试用用完后不超过 30 KB 的设计仍可免费生成。
+
+页面用到的字体会在终端列出；本机未安装时浏览器会用相近字体显示。
+
 ## 获取设计摘要
 
 ```sh
@@ -146,13 +159,13 @@ melonbuild node-summary \
   --output ./design/summary.json
 ```
 
-摘要用于浏览设计结构；需要详细节点、样式和图片信息时，使用 `node-ast`。
+摘要用于浏览设计结构，不限次数，不占试用额度；需要详细节点、样式和图片信息时，使用 `node-ast`。
 
 ## 常用选项
 
 | 选项 | 说明 |
 | --- | --- |
-| `-o, --output <file>` | 保存 JSON 到指定文件 |
+| `-o, --output <file>` | 保存结果（JSON 或 HTML）到指定文件 |
 | `--image-dir <dir>` | 下载图片到指定本地目录 |
 | `--overwrite` | 允许覆盖已有输出文件 |
 | `--force-refresh` | 获取最新设计，跳过有效结果缓存 |
