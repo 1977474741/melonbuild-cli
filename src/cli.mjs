@@ -9,6 +9,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {CliError,createApi,apiOrigin,DEFAULT_ORIGIN} from './api.mjs';
 import {configDirectory,loadCredential,saveCredential,clearCredential,atomicWrite,preflight} from './storage.mjs';
 import {localizeImages,imageLinks,localizeHtmlImages,htmlImageLinks} from './assets.mjs';
+import {preview} from './preview.mjs';
+import {prepareDesign,parseFrameIds} from './prepare.mjs';
 const version=typeof MELONBUILD_VERSION==='undefined'?'0.1.0-dev':MELONBUILD_VERSION;
 const controller=new AbortController();
 process.once('SIGINT',()=>controller.abort());process.once('SIGTERM',()=>controller.abort());
@@ -24,18 +26,27 @@ const help=`MelonBuild CLI ${version}
   melonbuild node-summary <Figma链接> --output summary.json
   melonbuild node-html <Figma链接> --output page.html --image-dir ./images
   melonbuild download-images <ast.remote.json> --image-dir ./images --output ast.json
+  melonbuild prepare <Figma链接> [--frames 1:608,1:3380 | --all] [--image-dir ./public/images]
+  melonbuild preview <ast.json> [单元id…] --dir ./preview [--width 400]
 
 选项：
   -o, --output <file>          保存结果；省略时正文写 stdout
   --format json               固定保存紧凑 JSON（可省略）
   --image-dir <directory>     在本机下载 AST / HTML 引用的图片并改写路径
-  --image-local-path <dir>    --image-dir 的别名
   --image-source remote|local 未指定目录时默认保留远端链接
   --reuse exact|none|params|slots|components
   -q, --quiet                 不逐张打印图片下载进度，只输出汇总
   --image-scale 1|2|3|4|auto  含照片的整组图片按 PNG 渲染的倍率；auto（默认）按屏幕宽度自动选
   --reuse-meta --with-ids --no-styles
   --force-refresh            重新生成；试用期间成功后扣一次
+
+prepare：先取设计总览和帧目录；--frames 只准备选中帧图和素材，--all 准备整稿。
+  --dir <directory>          指定本地缓存目录（默认使用项目对应的系统缓存）
+  --image-dir <directory>    将素材下载到项目指定目录；省略时保存在缓存中
+  --force-refresh            更新设计 AST，并使用与其对应的预览缓存
+
+preview：不指定单元时渲染整张画布，存总览图 overview.png，并在本地裁出每一帧 <id>.png；指定单元时只渲染这些（自动分批）。用来先看懂画面；不计次数。
+  --dir <directory> --width <px>
 
 node-html：生成高还原度的结构化静态 HTML（样式内联，单个文件）。
 不加 --image-dir 时保留 Figma 临时图片链接，链接过期后图片无法显示。
@@ -72,6 +83,10 @@ function target(positionals) {
     return 'https://www.figma.com/design/'+positionals[0]+'?node-id='+positionals[1].replace(':','-');
   throw new CliError('INVALID_TARGET','请提供 Figma 链接，或 fileKey 和 nodeId。');
 }
+function conversionAst(result) {
+  if(result.astVersion!=='1')throw new CliError('AST_VERSION_UNSUPPORTED','AST 格式已更新，请升级 @melonbuild/cli（npm i -g @melonbuild/cli）。');
+  return validateAst(JSON.parse(result.ast));
+}
 function validateAst(ast) {
   if(!ast||typeof ast!=='object'||!Array.isArray(ast.nodes)||!ast.templates||typeof ast.templates!=='object'||Array.isArray(ast.templates))
     throw new CliError('INVALID_AST','需要完整的 MelonBuild JSON AST（包含 nodes 和 templates）。');
@@ -80,18 +95,20 @@ function validateAst(ast) {
 async function main() {
   const {values:flags,positionals}=parseArgs({allowPositionals:true,options:{
     help:{type:'boolean',short:'h'},version:{type:'boolean',short:'v'},json:{type:'boolean'},output:{type:'string',short:'o'},format:{type:'string'},
-    'image-dir':{type:'string'},'image-local-path':{type:'string'},'image-source':{type:'string'},reuse:{type:'string'},'reuse-meta':{type:'boolean'},
-    'with-ids':{type:'boolean'},'image-scale':{type:'string'},quiet:{type:'boolean',short:'q'},'no-styles':{type:'boolean'},'force-refresh':{type:'boolean'},overwrite:{type:'boolean'},'no-browser':{type:'boolean'},'device-name':{type:'string'},all:{type:'boolean'},dev:{type:'boolean'},
+    'image-dir':{type:'string'},'image-source':{type:'string'},reuse:{type:'string'},'reuse-meta':{type:'boolean'},
+    'with-ids':{type:'boolean'},'image-scale':{type:'string'},quiet:{type:'boolean',short:'q'},'no-styles':{type:'boolean'},'force-refresh':{type:'boolean'},overwrite:{type:'boolean'},'no-browser':{type:'boolean'},'device-name':{type:'string'},all:{type:'boolean'},dev:{type:'boolean'},dir:{type:'string'},width:{type:'string'},frames:{type:'string'},
   }});
   machine=!!flags.json;
   if(flags.version){console.log(version);return;}
   const command=positionals.shift();if(flags.help||!command){console.log(help);return;}
-  if(!['login','logout','whoami','status','node-ast','node-summary','node-html','download-images'].includes(command))throw new CliError('UNKNOWN_COMMAND','未知命令：'+command+'。使用 --help 查看帮助。');
-  if(flags.all&&command!=='logout')throw new CliError('INVALID_OPTIONS','--all 仅用于 logout。');
+  if(!['login','logout','whoami','node-ast','node-summary','node-html','download-images','preview','prepare'].includes(command))throw new CliError('UNKNOWN_COMMAND','未知命令：'+command+'。使用 --help 查看帮助。');
+  if(flags.all&&!['logout','prepare'].includes(command))throw new CliError('INVALID_OPTIONS','--all 仅用于 logout 或 prepare。');
+  if(flags.frames!==undefined&&command!=='prepare')throw new CliError('INVALID_OPTIONS','--frames 仅用于 prepare。');
+  if(command==='prepare'&&flags.all&&flags.frames!==undefined)throw new CliError('INVALID_OPTIONS','--all 和 --frames 只能选一个。');
+  const frameIds=command==='prepare'?parseFrameIds(flags.frames):[];
   if(flags['device-name']!==undefined&&command!=='login')throw new CliError('INVALID_OPTIONS','--device-name 仅用于 login。');
   const output=flags.output?resolve(flags.output):undefined,format=flags.format??'json';
-  const imageDir=flags['image-dir']??flags['image-local-path'];
-  if(flags['image-dir']&&flags['image-local-path']&&resolve(flags['image-dir'])!==resolve(flags['image-local-path']))throw new CliError('INVALID_OPTIONS','图片目录参数不一致。');
+  const imageDir=flags['image-dir'];
   if(format!=='json')throw new CliError('INVALID_FORMAT','对外 CLI 固定输出紧凑 JSON。');
   if(command==='node-summary'&&(format!=='json'||imageDir))throw new CliError('INVALID_OPTIONS','摘要输出 JSON，图片请通过 node-ast 获取。');
   if(flags.reuse&&!['none','exact','params','slots','components'].includes(flags.reuse))throw new CliError('INVALID_REUSE','不支持该复用模式。');
@@ -108,6 +125,10 @@ async function main() {
     if(source===output)throw new CliError('INVALID_OPTIONS','请使用不同的输出路径，保留远端 JSON 供后续重试。');
     const ast=validateAst(JSON.parse(await readFile(source,'utf8')));
     await writeAst(ast,{output,format,imageDir,overwrite:flags.overwrite,source,quiet:!!flags.quiet});return;
+  }
+  if(command==='preview') {
+    if(positionals.length<1||!flags.dir)throw new CliError('INVALID_OPTIONS','用法：preview <ast.json> [单元id…] --dir <目录> [--width 400]。');
+    if(flags.width!==undefined&&!/^\d{2,4}$/.test(flags.width))throw new CliError('INVALID_OPTIONS','--width 是 50–2000 的整数像素。');
   }
   const saved=command==='login'?await loadCredential(directory).catch(()=>null):await loadCredential(directory);
   const origin=apiOrigin(process.env.MELONBUILD_API_URL??(command==='login'?DEFAULT_ORIGIN:saved?.origin??DEFAULT_ORIGIN));
@@ -147,13 +168,43 @@ async function main() {
   }
   if(saved&&saved.origin!==origin)throw new CliError('API_ORIGIN_MISMATCH','当前登录属于其他服务地址，请先使用新地址运行 melonbuild login。');
   if(command==='logout'&&!saved){if(flags.all)throw new CliError('CLI_LOGIN_REQUIRED','撤销全部 CLI 凭据需要先运行 melonbuild login。');console.error('当前未登录。');return;}
-  if(command!=='logout'&&(!saved||!/^mb_cli_[A-Za-z0-9_-]{43}$/.test(saved.token)||!Number.isFinite(Date.parse(saved.expiresAt))||Date.parse(saved.expiresAt)<=Date.now()))throw new CliError('CLI_LOGIN_REQUIRED','请先运行 melonbuild login。');
-  const api=createApi(origin,{token:saved.token,signal:controller.signal});
+  const hasCredential=saved&&/^mb_cli_[A-Za-z0-9_-]{43}$/.test(saved.token)&&Date.parse(saved.expiresAt)>Date.now();
+  const api=createApi(origin,{token:saved?.token,signal:controller.signal});
+  const requireLogin=()=>{if(!hasCredential)throw new CliError('CLI_LOGIN_REQUIRED','请先运行 melonbuild login。');};
+  if(command==='prepare') {
+    const url=target(positionals),clientMode=flags.dev?'dev':undefined;
+    const request=async (...args)=>{requireLogin();return api(...args);};
+    const summary=await prepareDesign({
+      url,ids:frameIds,all:!!flags.all,dir:flags.dir,imageDir,forceRefresh:!!flags['force-refresh'],clientMode,origin,
+      api:request,signal:controller.signal,fetchAst:async()=>{
+        const result=await request('/api/cli/v1/conversions',{
+          url,outputs:['ast'],format:'json',reuse:'components',includeStyles:true,reuseMeta:false,withIds:false,
+          ...(clientMode?{clientMode}:{}),...(flags['force-refresh']?{forceRefresh:true}:{})
+        });
+        return conversionAst(result);
+      }
+    });
+    console.log(JSON.stringify(summary));
+    if(summary.failed.length) {
+      for(const failure of summary.failed)console.error('['+failure.code+'] '+failure.message);
+      process.exitCode=summary.failed.some(failure=>failure.code==='CLI_LOGIN_REQUIRED')?2:4;
+    }
+    return;
+  }
+  if(command!=='logout')requireLogin();
   if(command==='logout') {
     try{await api('/api/cli/v1/logout',flags.all?{all:true}:{});}catch(e){if(flags.all||e.code!=='CLI_LOGIN_REQUIRED')throw e;}
     await clearCredential(directory);console.error(flags.all?'已退出，当前账号的全部 CLI 登录凭据已撤销。':'已退出，此设备的登录凭据已撤销。');return;
   }
-  if(['whoami','status'].includes(command)) {
+  if(command==='preview') {
+    const ast=validateAst(JSON.parse(await readFile(resolve(positionals[0]),'utf8')));
+    const width=Math.max(50,Math.min(2000,Number(flags.width??400)));
+    const {saved:files,failed}=await preview(api,ast,positionals.slice(1).map(id=>id.replace('-',':')),{dir:flags.dir,width,quiet:!!flags.quiet,signal:controller.signal,...(flags.dev?{clientMode:'dev'}:{})});
+    if(machine)console.log(JSON.stringify({saved:files,failed}));else for(const f of files)console.log(f);
+    if(failed.length){console.error('未能渲染：'+failed.join(' ')+'（可能是空白或不可见的节点）');process.exitCode=4;}
+    return;
+  }
+  if(command==='whoami') {
     const data=await api('/api/cli/v1/account');
     if(machine)console.log(JSON.stringify(data));
     else console.log('账号：'+(data.actor.displayName||data.actor.userId)+'\n权限：'+data.actor.tier+'\n'+(data.freeQuota?'累计免费次数：'+data.freeQuota.remaining+' / '+data.freeQuota.limit+'\n'+(data.freeQuota.remaining>0?'试用期间每次 AST 上限：100 KB（node-html 同样适用）':'试用已用完，AST 不超过 30 KB 的设计仍可免费获取 AST 或生成 HTML'):'会员账号')+'\n订阅：'+data.subscriptionUrl);
@@ -172,8 +223,7 @@ async function main() {
   console.error('正在'+(command==='node-ast'?'获取 AST':command==='node-html'?'生成静态 HTML':'获取摘要')+'……');
   const result=await api('/api/cli/v1/conversions',body);
   if(command==='node-ast') {
-    if(result.astVersion!=='1')throw new CliError('AST_VERSION_UNSUPPORTED','AST 格式已更新，请升级 @melonbuild/cli（npm i -g @melonbuild/cli）。');
-    const ast=validateAst(JSON.parse(result.ast));
+    const ast=conversionAst(result);
     if(source)await atomicWrite(source,JSON.stringify(ast),{overwrite:!!flags.overwrite,privateFile:true});
     await writeAst(ast,{output,format,imageDir,overwrite:flags.overwrite,source,quiet:!!flags.quiet});
   }else if(command==='node-html') {

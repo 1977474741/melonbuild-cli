@@ -21,9 +21,7 @@ melonbuild --help
 
 登录和设计稿转换需要连接 MelonBuild 在线服务；已有 AST 时，图片下载可在本地单独执行。
 
-> 本包原名 `melonbuild-cli`，自 0.1.2 起改名为 `@melonbuild/cli`，命令名 `melonbuild` 不变。已全局安装旧包的用户执行 `npm rm -g melonbuild-cli && npm i -g @melonbuild/cli` 即可。
-
-配合 AI 编程工具使用时，可再安装 MelonBuild skill：`npx melonbuild-skill`。
+配合 AI 编程工具使用时，可再安装 MelonBuild Skill：`npm init @melonbuild`。
 
 ## Windows / PowerShell
 
@@ -138,6 +136,30 @@ melonbuild download-images ./design/ast.json.remote.json \
 PNG 下载后会做无损压缩（oxipng）：格式不变、逐像素一致，在后台线程里与下载同时进行。
 
 原始图片链接过期后，需要重新获取 AST。CLI 不会因图片下载失败而自动重新生成。
+
+## 准备设计资料
+
+```sh
+melonbuild prepare 'https://www.figma.com/design/FILEKEY?node-id=0-1'
+melonbuild prepare 'https://www.figma.com/design/FILEKEY?node-id=0-1' \
+  --frames 1:608,1:3380 --image-dir ./public/images
+```
+
+画布链接默认返回低清总览、帧目录、画布文字和连线。单帧链接直接准备该帧。指定 `--frames` 时只批量渲染缺失的选中帧，同时下载范围内的素材。整稿用 `--all`，优先从高清画布图本地裁帧。
+
+标准输出是 JSON。用 `ast` 查询选中范围的结构与样式，用 `sourceAst` 查询整份设计，用 `frames[].preview` 看帧图，`imageMap` 指向节点和本地素材的索引。部分取数失败时，输出保留已完成的资料并列出 `failed`，命令返回非零退出码。
+
+从同一个项目目录再次运行会复用本地 AST、总览、帧图和已验证的素材。默认缓存放在系统缓存目录，可用 `--dir` 指定。项目需要直接引用素材时，传入项目里的 `--image-dir`；省略时素材也保存在缓存中。设计更新或素材链接过期时用 `--force-refresh`。
+
+## 设计稿图
+
+先看懂画面，再用 AST 取精确值：
+
+```sh
+melonbuild preview ./design/ast.json.remote.json --dir .preview
+```
+
+不指定单元时，并行请求整张画布的总览和细节版本：保存总览图 `overview.png`，并在本地按坐标裁出每一帧 `<id>.png`（`1:215` → `1-215.png`），单帧约 400px 宽（`--width` 调整）。也可以只渲染指定单元：`preview <ast> 1:215 1:2054 --dir …`，数量多时自动分批。需要登录，不消耗生成次数。
 
 ## 生成静态 HTML
 

@@ -125,3 +125,69 @@ test('node-html writes a standalone page; --image-dir downloads only image refer
   await assert.rejects(run(directory,['node-html','Abc123','1:2','--output',output]),e=>e.code===1);
  }finally{await rm(directory,{recursive:true,force:true});}
 });
+
+test('prepare reuses AST, overview, frame previews and assets across separate invocations', async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'melonbuild-prepare-'));
+ try {
+  const cache=join(directory,'cache'),images=join(directory,'images');
+  const previewLog=join(directory,'preview.jsonl'), log=join(directory,'calls.log');
+  const env={CLI_TEST_PREPARE:'1',CLI_TEST_PREVIEW_BODY:previewLog};
+  const link='https://www.figma.com/design/Abc123?node-id=0-1';
+  const flags=['--dir',cache,'--image-dir',images];
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  const first=JSON.parse((await run(directory,['prepare',link,...flags],env)).stdout);
+  assert.deepEqual(first.frames.map(frame=>frame.id),['1:1','1:2']);
+  assert.equal(first.notes[0].text,'原稿注释');
+  assert.equal(first.connectors[0].from,'1:1/0');
+  assert.equal(first.imageMap,null);
+  const detailArgs=['prepare',link,...flags,'--frames','1:1,1-2'];
+  const selected=JSON.parse((await run(directory,detailArgs,env)).stdout);
+  assert.equal(selected.overview,first.overview);
+  assert.equal(selected.sourceAst,first.sourceAst);
+  assert.deepEqual(selected.frames.map(frame=>frame.preview.split(/[\\/]/).at(-1)),['1-1.png','1-2.png']);
+  const local=JSON.parse(await readFile(selected.ast,'utf8'));
+  assert.equal(local.connectors[0].to,'1:2');
+  assert.equal(local.templates.C1.body.tag,'IMAGE-SVG');
+  const mapping=JSON.parse(await readFile(selected.imageMap,'utf8'));
+  assert.deepEqual(mapping.map(entry=>entry.path),['1:1/0','1:2/0']);
+  assert.ok(mapping.every(entry=>entry.files.length===2&&entry.files.every(file=>file.startsWith(images))));
+  const previewRequests=(await readFile(previewLog,'utf8')).trim().split('\n').map(line=>JSON.parse(line).map(item=>item.id));
+  assert.deepEqual(previewRequests,[['0:1'],['1:1','1:2']]);
+  const calls=await readFile(log,'utf8');
+  assert.equal(calls.match(/\/conversions/g).length,1);
+  await rm(join(directory,'credential.json'));
+  assert.deepEqual(JSON.parse((await run(directory,detailArgs,env)).stdout),selected);
+  assert.equal(await readFile(log,'utf8'),calls);
+ } finally {await rm(directory,{recursive:true,force:true});}
+});
+
+test('prepare exposes partial results and retries a missing frame without re-fetching the AST',async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'melonbuild-prepare-retry-'));
+ try {
+  const cache=join(directory,'cache'),previewLog=join(directory,'preview.jsonl');
+  const args=['prepare','Abc123','0-1','--dir',cache,'--frames','1:1,1:2'];
+  const env={CLI_TEST_PREPARE:'1',CLI_TEST_PREVIEW_BODY:previewLog};
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  await assert.rejects(run(directory,args,{...env,CLI_TEST_PREVIEW_MISSING:'1:2'}),error=>{
+   const result=JSON.parse(error.stdout);
+   return error.code===4&&result.overview&&result.imageMap&&result.frames[0].preview&&result.frames[1].preview===null;
+  });
+  const restored=JSON.parse((await run(directory,args,env)).stdout);
+  assert.ok(restored.frames[1].preview.endsWith('1-2.png'));
+  assert.deepEqual(JSON.parse((await readFile(previewLog,'utf8')).trim().split('\n').at(-1)).map(item=>item.id),['1:2']);
+  await rm(restored.frames[1].preview);
+  const original=await readFile(restored.frames[0].preview);
+  const all=JSON.parse((await run(directory,['prepare','Abc123','0-1','--dir',cache,'--all'],env)).stdout);
+  assert.equal(all.frames.length,2);
+  assert.ok(all.frames.every(frame=>frame.preview));
+  assert.deepEqual(await readFile(all.frames[0].preview),original);
+  assert.deepEqual(JSON.parse((await readFile(previewLog,'utf8')).trim().split('\n').at(-1)).map(item=>item.id),['0:1']);
+  const single=JSON.parse((await run(directory,['prepare','Abc123','1-1','--dir',cache],env)).stdout);
+  assert.equal(single.overview,null);
+  assert.equal(single.frames[0].id,'1:1');
+  assert.ok(single.frames[0].preview);
+  const refreshed=JSON.parse((await run(directory,[...args,'--force-refresh'],env)).stdout);
+  assert.notEqual(refreshed.index,restored.index);
+  assert.equal(JSON.parse(await readFile(refreshed.sourceAst,'utf8')).name,'Updated');
+ } finally {await rm(directory,{recursive:true,force:true});}
+});

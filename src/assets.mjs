@@ -2,17 +2,27 @@ import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,readFile,rm,lstat} from 'node:fs/promises';
 import {resolve,relative,dirname,join,sep} from 'node:path';
 import {atomicWrite} from './storage.mjs';
-import {CliError,readBounded} from './api.mjs';
+import {CliError,readBounded,DEFAULT_ORIGIN} from './api.mjs';
 import {createPngOptimizer} from './png.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 export function assetUrl(value) {
   let url;try{url=new URL(value);}catch{throw new CliError('INVALID_IMAGE_URL','AST 图片链接无效。');}
   const host=url.hostname;
+  if(relaySource(url))return url;
   const allowed=host==='figma.com'||host.endsWith('.figma.com')||host.endsWith('.figmausercontent.com')||
     /^figma-[a-z0-9-]+\.s3(?:[.-][a-z0-9-]+)*\.amazonaws\.com$/.test(host);
   if(url.protocol!=='https:'||url.username||url.password||url.port||!allowed)
     throw new CliError('UNSUPPORTED_IMAGE_HOST','仅支持 HTTPS 的 Figma 图片地址：'+host);
   return url;
+}
+// 国内网络下服务端把 Figma 图片地址换成 MelonBuild 的转发地址：/api/preview-image-v4/<过期>/<签名>/<原地址 base64url>
+const relayHost=()=>{try{return new URL(process.env.MELONBUILD_API_URL??DEFAULT_ORIGIN).host;}catch{return new URL(DEFAULT_ORIGIN).host;}};
+/** 转发地址里编码的 Figma 原地址；不是转发地址返回 null */
+export function relaySource(url) {
+  if(url.protocol!=='https:'||url.host!==relayHost())return null;
+  const m=url.pathname.match(/^\/api\/preview-image-v4\/\d+\/[A-Za-z0-9_-]+\/([A-Za-z0-9_-]+)$/);
+  if(!m)return null;
+  try{const source=Buffer.from(m[1],'base64url').toString('utf8');return /^https:\/\//.test(source)?source:null;}catch{return null;}
 }
 // Track image parameters through nested templates, so a text parameter containing a URL
 // is never downloaded or changed merely because an image uses the same URL.
@@ -140,7 +150,20 @@ function resourceInfo(data,extension) {
     containsEmbeddedImages:/\b(?:xlink:)?href\s*=\s*["']\s*data:image\//i.test(data.toString('utf8')),
   }:{})};
 }
-async function download(url,{fetchImpl,signal,maxImageBytes}) {
+/**
+ * 下载一张图。转发地址失败（连不上、超时、服务端出错）时自动直连 Figma 原地址；
+ * 原图本身失效（403 / 404 / 410）不重试，直连也一样拿不到。
+ */
+export async function download(url,options) {
+  const source=relaySource(assetUrl(url));
+  if(!source)return fetchImage(url,options);
+  try{return await fetchImage(url,options);}
+  catch(e){
+    if(options.signal?.aborted||[403,404,410].includes(e.status))throw e;
+    return fetchImage(source,options);
+  }
+}
+async function fetchImage(url,{fetchImpl=fetch,signal,maxImageBytes=64*1024*1024}) {
   let current=assetUrl(url);
   for(let redirects=0;redirects<=5;redirects++) {
     const response=await fetchImpl(current,{redirect:'manual',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(60000)]):AbortSignal.timeout(60000)});
@@ -189,7 +212,8 @@ async function downloadImages(urls,names,{imageDir,output,manifestPath,fetchImpl
   const worker=async()=>{
     while(cursor<urls.length) {
       if(signal?.aborted)throw new CliError('CANCELED','图片下载已取消。');
-      const url=urls[cursor++],id=digest(url);
+      // 转发地址每小时会变，下载记录按 Figma 原地址记，重试时能复用已下载的文件
+      const url=urls[cursor++],id=digest(relaySource(new URL(url))??url);
       try {
         let file,checksum,bytes,info,restored=false;
         const cached=previous[id];
