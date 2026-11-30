@@ -6,7 +6,12 @@ import {download} from './assets.mjs';
 import {atomicWrite} from './storage.mjs';
 import {decodePng,cropPng} from './png-crop.mjs';
 
-/** 在 AST 里找单元的设计稿宽度：节点自身宽度，或屏幕级节点记在 canvasXY 里的宽度 */
+const nodeIdPattern=/^(?:\d{1,20}:\d{1,20}|I\d{1,20}:\d{1,20}(?:;\d{1,20}:\d{1,20})+)$/;
+// 为文件扩展名和 atomicWrite 的临时后缀留出空间。
+const maxNodeIdLength=200;
+const fileStem=id=>id.replaceAll(':','-').replaceAll(';','_');
+
+/** 在 AST 里找节点的设计稿宽度。复用模板内的节点可能没有单独出现在节点树里。 */
 export function unitWidths(ast,ids) {
   const want=new Set(ids),found=new Map();
   (function walk(list){for(const n of list??[]){if(!n||typeof n!=='object')continue;
@@ -15,10 +20,7 @@ export function unitWidths(ast,ids) {
       found.set(String(n.id),[n.width,n.canvasXY?.width,body?.width].find(w=>typeof w==='number'&&w>0));
     }
     walk(n.children);}})(ast.nodes);
-  return ids.map(id=>{
-    if(!found.has(id))throw new CliError('UNIT_NOT_FOUND','AST 里没有单元 '+id+'，请用 outline 里列出的单元 id。');
-    return {id,width:found.get(id)};
-  });
+  return ids.map(id=>({id,width:found.get(id)}));
 }
 export function previewItems(ast,ids,targetWidth) {
   return unitWidths(ast,ids).map(({id,width})=>({id,scale:width?Math.max(0.05,Math.min(1,Math.round(targetWidth/width*100)/100)):0.5}));
@@ -89,7 +91,7 @@ async function previewCanvas(api,ast,{dir,width,quiet,fetchImpl,clientMode,signa
   for(const f of targets) {
     const png=cropPng(img,(f.x-box.x0)*k,(f.y-box.y0)*k,f.width*k,f.height*k);
     if(!png){failed.push(f.id);continue;}
-    const file=join(out,f.id.replace(':','-')+'.png');await atomicWrite(file,png,{overwrite:true});saved.push(file);
+    const file=join(out,fileStem(f.id)+'.png');await atomicWrite(file,png,{overwrite:true});saved.push(file);
   }
   if(!quiet)console.error(`已从整张画布裁出 ${targets.length-failed.length} 帧`);
   return {saved,failed};
@@ -110,7 +112,13 @@ export async function preview(api,ast,ids,options={}) {
     }
     if(!ids.length)throw new CliError('INVALID_AST','AST 里没有可渲染的帧。');
   }
-  for(const id of ids)if(!/^\d{1,20}:\d{1,20}$/.test(id))throw new CliError('INVALID_OPTIONS','单元 id 格式应为 12:34：'+id);
+  ids=ids.map(rawId=>{
+    const id=rawId.replaceAll('-',':');
+    if(id.length>maxNodeIdLength||!nodeIdPattern.test(id)) {
+      throw new CliError('INVALID_OPTIONS','节点 ID 须为 12:34 或 I12:34;56:78 格式，最多 200 个字符。收到 '+rawId);
+    }
+    return id;
+  });
   // 按 24 个一批自动分批
   for(let i=0;i<ids.length;i+=24){const r=await previewFrames(api,ast,ids.slice(i,i+24),{dir,width,quiet,fetchImpl,clientMode,signal});saved.push(...r.saved);failed.push(...r.failed);}
   return {saved,failed};
@@ -125,7 +133,7 @@ async function previewFrames(api,ast,ids,{dir,width=400,quiet=false,fetchImpl=fe
     if(!link){failed.push(id);continue;}
     try {
       const {data,extension}=await download(link,{fetchImpl,signal,maxImageBytes:20*1024*1024});
-      const file=join(out,id.replace(':','-')+'.'+extension);
+      const file=join(out,fileStem(id)+'.'+extension);
       await atomicWrite(file,data,{overwrite:true});
       saved.push(file);if(!quiet)console.error('已保存：'+file);
     }catch(e){if(signal?.aborted||e instanceof CliError&&e.code==='UNSUPPORTED_IMAGE_HOST')throw e;failed.push(id);}

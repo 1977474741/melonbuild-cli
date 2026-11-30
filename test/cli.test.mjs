@@ -126,6 +126,32 @@ test('node-html writes a standalone page; --image-dir downloads only image refer
  }finally{await rm(directory,{recursive:true,force:true});}
 });
 
+test('preview renders instance descendants even when the AST omits their node IDs',async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'melonbuild-preview-nodes-'));
+ try {
+  const ast=join(directory,'ast.json'),dir=join(directory,'images'),previewLog=join(directory,'preview.jsonl');
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  await writeFile(ast,JSON.stringify({fileKey:'Abc123',nodes:[{id:'1:2',tag:'FRAME',width:400}],templates:{}}));
+  const args=['preview',ast,'--dir',dir,'--width','300','--json'];
+  const missing='I1:2;3:5';
+  const env={CLI_TEST_PREVIEW_BODY:previewLog,CLI_TEST_PREVIEW_MISSING:missing};
+  await assert.rejects(run(directory,[...args,'1-2','I1-2;3-4;5-6',missing],env),error=>{
+   assert.equal(error.code,4);
+   assert.deepEqual(JSON.parse(error.stdout),{
+    saved:[join(dir,'1-2.png'),join(dir,'I1-2_3-4_5-6.png')],failed:[missing],
+   });
+   return true;
+  });
+  await access(join(dir,'I1-2_3-4_5-6.png'));
+  const body=await readFile(previewLog,'utf8');
+  assert.deepEqual(JSON.parse(body),[
+   {id:'1:2',scale:0.75},{id:'I1:2;3:4;5:6',scale:0.5},{id:missing,scale:0.5},
+  ]);
+  await assert.rejects(run(directory,[...args,'I1:2;../3:4'],env),error=>error.code===1&&/INVALID_OPTIONS/.test(error.stderr));
+  assert.equal(await readFile(previewLog,'utf8'),body);
+ }finally{await rm(directory,{recursive:true,force:true});}
+});
+
 test('prepare reuses AST, overview, frame previews and assets across separate invocations', async()=>{
  const directory=await mkdtemp(join(tmpdir(),'melonbuild-prepare-'));
  try {

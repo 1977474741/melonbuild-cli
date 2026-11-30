@@ -27,7 +27,7 @@ const help=`MelonBuild CLI ${version}
   melonbuild node-html <Figma链接> --output page.html --image-dir ./images
   melonbuild download-images <ast.remote.json> --image-dir ./images --output ast.json
   melonbuild prepare <Figma链接> [--frames 1:608,1:3380 | --all] [--image-dir ./public/images]
-  melonbuild preview <ast.json> [单元id…] --dir ./preview [--width 400]
+  melonbuild preview <ast.json> [节点ID…] --dir ./preview [--width 400]
 
 选项：
   -o, --output <file>          保存结果；省略时正文写 stdout
@@ -45,7 +45,7 @@ prepare：先取设计总览和帧目录；--frames 只准备选中帧图和素�
   --image-dir <directory>    将素材下载到项目指定目录；省略时保存在缓存中
   --force-refresh            更新设计 AST，并使用与其对应的预览缓存
 
-preview：不指定单元时渲染整张画布，存总览图 overview.png，并在本地裁出每一帧 <id>.png；指定单元时只渲染这些（自动分批）。用来先看懂画面；不计次数。
+preview：省略节点 ID 时保存画布总览 overview.png 和各帧截图。指定节点 ID 时按批渲染，支持实例内部节点 ID（如 'I12:34;56:78'）。不计次数。
   --dir <directory> --width <px>
 
 node-html：生成高还原度的结构化静态 HTML（样式内联，单个文件）。
@@ -127,7 +127,7 @@ async function main() {
     await writeAst(ast,{output,format,imageDir,overwrite:flags.overwrite,source,quiet:!!flags.quiet});return;
   }
   if(command==='preview') {
-    if(positionals.length<1||!flags.dir)throw new CliError('INVALID_OPTIONS','用法：preview <ast.json> [单元id…] --dir <目录> [--width 400]。');
+    if(positionals.length<1||!flags.dir)throw new CliError('INVALID_OPTIONS','用法：preview <ast.json> [节点ID…] --dir <目录> [--width 400]。');
     if(flags.width!==undefined&&!/^\d{2,4}$/.test(flags.width))throw new CliError('INVALID_OPTIONS','--width 是 50–2000 的整数像素。');
   }
   const saved=command==='login'?await loadCredential(directory).catch(()=>null):await loadCredential(directory);
@@ -199,7 +199,7 @@ async function main() {
   if(command==='preview') {
     const ast=validateAst(JSON.parse(await readFile(resolve(positionals[0]),'utf8')));
     const width=Math.max(50,Math.min(2000,Number(flags.width??400)));
-    const {saved:files,failed}=await preview(api,ast,positionals.slice(1).map(id=>id.replace('-',':')),{dir:flags.dir,width,quiet:!!flags.quiet,signal:controller.signal,...(flags.dev?{clientMode:'dev'}:{})});
+    const {saved:files,failed}=await preview(api,ast,positionals.slice(1),{dir:flags.dir,width,quiet:!!flags.quiet,signal:controller.signal,...(flags.dev?{clientMode:'dev'}:{})});
     if(machine)console.log(JSON.stringify({saved:files,failed}));else for(const f of files)console.log(f);
     if(failed.length){console.error('未能渲染：'+failed.join(' ')+'（可能是空白或不可见的节点）');process.exitCode=4;}
     return;

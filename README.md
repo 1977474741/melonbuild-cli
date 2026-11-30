@@ -159,7 +159,15 @@ melonbuild prepare 'https://www.figma.com/design/FILEKEY?node-id=0-1' \
 melonbuild preview ./design/ast.json.remote.json --dir .preview
 ```
 
-不指定单元时，并行请求整张画布的总览和细节版本：保存总览图 `overview.png`，并在本地按坐标裁出每一帧 `<id>.png`（`1:215` → `1-215.png`），单帧约 400px 宽（`--width` 调整）。也可以只渲染指定单元：`preview <ast> 1:215 1:2054 --dir …`，数量多时自动分批。需要登录，不消耗生成次数。
+省略节点 ID 时，保存整张画布的总览图 `overview.png`，并在本地裁出各帧截图（`1:215` → `1-215.png`）。`--width` 可调整预览宽度，默认 400px。
+
+显式传入节点 ID 可以只渲染指定节点，支持画板、普通图层和组件实例内部的节点。含分号的 ID 请加引号，可以和普通 ID 一起传入。
+
+```bash
+melonbuild preview ./design/ast.json.remote.json 1:215 'I1:215;2:34;3:56' --dir .preview
+```
+
+实例内部节点 `I1:215;2:34;3:56` 保存为 `I1-215_2-34_3-56.png`。节点在 AST 中没有宽度时，按原尺寸的 50% 请求 Figma 渲染。节点较多时自动分批。需要登录，不消耗生成次数。
 
 ## 生成静态 HTML
 

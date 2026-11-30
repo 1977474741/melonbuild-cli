@@ -10,7 +10,7 @@ const ast={fileKey:'abcde',templates:{S1:{body:{width:375}}},nodes:[{id:'0:1',ta
 
 test('按设计稿宽度算缩小倍率，不放大', ()=>{
   assert.deepEqual(previewItems(ast,['1:1','1:2','1:3'],400),[{id:'1:1',scale:0.53},{id:'1:2',scale:0.27},{id:'1:3',scale:1}]);
-  assert.throws(()=>previewItems(ast,['9:9'],400),/没有单元/);
+  assert.deepEqual(previewItems(ast,['9:9'],400),[{id:'9:9',scale:0.5}]);
 });
 
 test('下载渲染图，失败的单元单独列出', async()=>{
