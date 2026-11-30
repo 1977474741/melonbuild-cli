@@ -265,6 +265,12 @@ corepack pnpm test
 
 测试使用模拟接口和临时文件，无需 Figma 账号。CI 覆盖 Windows / macOS / Linux 和 Node.js 22.15 / 24；包含带中文、空格的路径和本地图片下载。Windows 上的 Unix 权限测试会跳过；文件符号链接测试需要系统允许创建符号链接，目录 junction 检查会单独执行。
 
+## 发布 npm 包
+
+包维护者在 npm 的 `@melonbuild/cli` 设置中添加 [Trusted Publisher](https://docs.npmjs.com/trusted-publishers/)，选择 GitHub Actions，填写账号 `1977474741`、仓库 `melonbuild-cli`、工作流 `ci.yml`，环境留空。开启 `npm publish` 权限并用 2FA 保存设置。CI 使用 GitHub 的短期 OIDC 凭据。
+
+将版本号提交到 `main` 后，推送与 `package.json` 匹配的版本标签，例如 `git tag v0.1.6 && git push origin v0.1.6`。兼容性测试全部通过后，CI 自动发布。
+
 ## 许可证
 
 [MIT](LICENSE)。PNG 压缩使用的 oxipng（WebAssembly 版本来自 @jsquash/oxipng）的许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
