@@ -1,4 +1,8 @@
-export const DEFAULT_ORIGIN='https://www.melonbuild.com';
+export const DEFAULT_ORIGIN='https://api.melonbuild.com';
+export const WEBSITE_ORIGIN='https://www.melonbuild.com';
+export function browserOrigin(origin) {
+  return origin===DEFAULT_ORIGIN?WEBSITE_ORIGIN:origin;
+}
 export class CliError extends Error {
   constructor(code,message,details={}){super(message);this.code=code;Object.assign(this,details);}
 }
@@ -19,6 +23,7 @@ function limitDetails(value) {
 }
 export function createApi(origin,{token,fetchImpl=fetch,signal}={}) {
   origin=apiOrigin(origin);
+  const subscribe=browserOrigin(origin)+'/subscribe';
   return async function api(path,body,{timeoutMs=660000}={}) {
     const url=new URL(path,origin);
     if(url.origin!==origin||url.username||url.password)throw new CliError('API_ORIGIN_MISMATCH','拒绝向其他地址发送平台登录凭据。');
@@ -39,7 +44,7 @@ export function createApi(origin,{token,fetchImpl=fetch,signal}={}) {
     if(!response.ok) {
       const retryAfter=Number(response.headers.get('retry-after'))||0;
       const code=data.error?.code||'REQUEST_FAILED',limit=limitDetails(data.error?.limit);
-      const subscriptionUrl=data.error?.subscriptionUrl===origin+'/subscribe'||['FREE_QUOTA_EXHAUSTED','FREE_AST_TOO_LARGE'].includes(code)?origin+'/subscribe':undefined;
+      const subscriptionUrl=data.error?.subscriptionUrl===subscribe||['FREE_QUOTA_EXHAUSTED','FREE_AST_TOO_LARGE'].includes(code)?subscribe:undefined;
       throw new CliError(code,data.error?.message||'请求失败。',
         {requestId:data.requestId,retryAfter,status:response.status,...(limit?{limit}:{}),...(subscriptionUrl?{subscriptionUrl}:{})});
     }

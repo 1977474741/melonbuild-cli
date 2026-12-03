@@ -12,7 +12,7 @@ async function run(directory,args,env={}){return exec(process.execPath,['--impor
 test('built CLI keeps stdout compact JSON, supports local-only retries and fails preflight before chargeable API',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'melonbuild CLI 中文路径-'));
  try {
-  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://api.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
   const who=await run(directory,['whoami','--json']);assert.equal(JSON.parse(who.stdout).actor.displayName,'Fixture User');
   const result=await run(directory,['node-ast','https://www.figma.com/design/Abc123?node-id=1-2']);assert.ok(JSON.parse(result.stdout).nodes);assert.ok(!result.stdout.includes('\n'));assert.match(result.stderr,/剩余/);
   const output=join(directory,'ast.json'),images=join(directory,'images');
@@ -30,8 +30,11 @@ test('built CLI keeps stdout compact JSON, supports local-only retries and fails
 test('built CLI browser login stores platform token and logout revokes it; quota returns exit code 3',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'melonbuild-cli-login-'));
  try {
-  const login=await run(directory,['login','--no-browser']);assert.match(login.stderr,/ABCD123456/);assert.equal(login.stdout,'');
-  assert.equal(JSON.parse(await readFile(join(directory,'credential.json'),'utf8')).token,token);
+  const login=await run(directory,['login','--no-browser']);assert.match(login.stderr,/https:\/\/www\.melonbuild\.com\/api\/cli\/authorize#code=ABCD123456/);
+  assert.equal(login.stdout,'');
+  const credential=JSON.parse(await readFile(join(directory,'credential.json'),'utf8'));
+  assert.equal(credential.origin,'https://api.melonbuild.com');
+  assert.equal(credential.token,token);
   await assert.rejects(run(directory,['node-ast','Abc123','1:2','--json'],{CLI_TEST_QUOTA:'1'}),e=>e.code===3&&JSON.parse(e.stderr.trim().split('\n').at(-1)).error.subscriptionUrl==='https://www.melonbuild.com/subscribe');
   await run(directory,['logout']);await assert.rejects(access(join(directory,'credential.json')));
  }finally{await rm(directory,{recursive:true,force:true});}
@@ -39,7 +42,7 @@ test('built CLI browser login stores platform token and logout revokes it; quota
 test('CLI re-login sends the chosen name and previous same-origin credential when supported',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'melonbuild-device-name-'));
  try {
-  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://api.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
   const result=await run(directory,['login','--no-browser','--device-name','办公电脑'],{CLI_TEST_DEVICE_NAME:'办公电脑'});
   assert.match(result.stderr,/登录成功/);
  }finally{await rm(directory,{recursive:true,force:true});}
@@ -48,7 +51,7 @@ test('CLI re-login sends the chosen name and previous same-origin credential whe
 test('CLI distinguishes the 100 KB trial from 30 KB access after trial and still accepts a successful AST at zero',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'melonbuild-cli-trial-'));
  try {
-  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://api.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
   const trial=await run(directory,['whoami']);assert.match(trial.stdout,/100 KB/);assert.doesNotMatch(trial.stdout,/试用已用完/);
   const after=await run(directory,['whoami'],{CLI_TEST_AFTER_TRIAL:'1'});assert.match(after.stdout,/试用已用完.*30 KB/);assert.doesNotMatch(after.stdout,/100 KB/);
   const ast=await run(directory,['node-ast','Abc123','1:2'],{CLI_TEST_AFTER_TRIAL:'1'});assert.ok(JSON.parse(ast.stdout).nodes);assert.match(ast.stderr,/后续 AST 不超过 30 KB 的设计仍可免费获取 AST 或生成 HTML/);
@@ -59,7 +62,7 @@ test('CLI distinguishes the 100 KB trial from 30 KB access after trial and still
 test('logout --all requests account-scoped revocation and does not claim success for an expired login',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'melonbuild-cli-revoke-all-'));
  try {
-  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://api.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
   const result=await run(directory,['logout','--all']);assert.match(result.stderr,/全部 CLI 登录凭据已撤销/);await assert.rejects(access(join(directory,'credential.json')));
   await assert.rejects(run(directory,['logout','--all']),e=>e.code===2&&/需要先运行/.test(e.stderr));
  }finally{await rm(directory,{recursive:true,force:true});}
@@ -68,7 +71,7 @@ test('logout --all requests account-scoped revocation and does not claim success
 test('resource limit errors preserve the observed amount, specific maximum and a single subscription link',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'melonbuild-cli-limit-message-'));
  try {
-  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://api.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
   await assert.rejects(run(directory,['node-ast','Abc123','1:2'],{CLI_TEST_LIMIT:'nodes'}),e=>{
    assert.equal(e.stdout,'');assert.match(e.stderr,/6,000/);assert.match(e.stderr,/至少 6,001/);assert.match(e.stderr,/本次不扣/);assert.match(e.stderr,/limit-request/);
    assert.equal(e.stderr.match(/https:\/\/www\.melonbuild\.com\/subscribe/g)?.length,1);return true;
@@ -98,7 +101,7 @@ test('resource limit errors preserve the observed amount, specific maximum and a
 test('--image-scale is validated locally and forwarded only when it is not the auto default',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'melonbuild-cli-scale-'));
  try {
-  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://api.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
   const bodies=join(directory,'bodies.log');
   await run(directory,['node-ast','Abc123','1:2','--image-scale','1'],{CLI_TEST_BODY:bodies});
   await run(directory,['node-ast','Abc123','1:2','--image-scale','auto'],{CLI_TEST_BODY:bodies});
@@ -110,7 +113,7 @@ test('--image-scale is validated locally and forwarded only when it is not the a
 test('node-html writes a standalone page; --image-dir downloads only image references and rewrites them to local paths',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'melonbuild html 中文-'));
  try {
-  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://api.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
   const bodies=join(directory,'bodies.log');
   const remote=await run(directory,['node-html','Abc123','1:2'],{CLI_TEST_BODY:bodies});
   assert.match(remote.stdout,/<img src="https:\/\/s3-alpha\.figma\.com\/icon\.svg\?a=1&amp;b=2">/);assert.match(remote.stderr,/临时链接/);
@@ -130,7 +133,7 @@ test('preview renders instance descendants even when the AST omits their node ID
  const directory=await mkdtemp(join(tmpdir(),'melonbuild-preview-nodes-'));
  try {
   const ast=join(directory,'ast.json'),dir=join(directory,'images'),previewLog=join(directory,'preview.jsonl');
-  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://api.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
   await writeFile(ast,JSON.stringify({fileKey:'Abc123',nodes:[{id:'1:2',tag:'FRAME',width:400}],templates:{}}));
   const args=['preview',ast,'--dir',dir,'--width','300','--json'];
   const missing='I1:2;3:5';
@@ -160,7 +163,7 @@ test('prepare reuses AST, overview, frame previews and assets across separate in
   const env={CLI_TEST_PREPARE:'1',CLI_TEST_PREVIEW_BODY:previewLog};
   const link='https://www.figma.com/design/Abc123?node-id=0-1';
   const flags=['--dir',cache,'--image-dir',images];
-  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://api.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
   const first=JSON.parse((await run(directory,['prepare',link,...flags],env)).stdout);
   assert.deepEqual(first.frames.map(frame=>frame.id),['1:1','1:2']);
   assert.equal(first.notes[0].text,'原稿注释');
@@ -193,7 +196,7 @@ test('prepare exposes partial results and retries a missing frame without re-fet
   const cache=join(directory,'cache'),previewLog=join(directory,'preview.jsonl');
   const args=['prepare','Abc123','0-1','--dir',cache,'--frames','1:1,1:2'];
   const env={CLI_TEST_PREPARE:'1',CLI_TEST_PREVIEW_BODY:previewLog};
-  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://www.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
+  await writeFile(join(directory,'credential.json'),JSON.stringify({origin:'https://api.melonbuild.com',token,expiresAt:new Date(Date.now()+86400000).toISOString()}),{mode:0o600});
   await assert.rejects(run(directory,args,{...env,CLI_TEST_PREVIEW_MISSING:'1:2'}),error=>{
    const result=JSON.parse(error.stdout);
    return error.code===4&&result.overview&&result.imageMap&&result.frames[0].preview&&result.frames[1].preview===null;

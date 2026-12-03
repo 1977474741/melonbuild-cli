@@ -2,13 +2,18 @@ import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,readFile,rm,lstat} from 'node:fs/promises';
 import {resolve,relative,dirname,join,sep} from 'node:path';
 import {atomicWrite} from './storage.mjs';
-import {CliError,readBounded,DEFAULT_ORIGIN} from './api.mjs';
+import {CliError,readBounded,DEFAULT_ORIGIN,WEBSITE_ORIGIN} from './api.mjs';
 import {createPngOptimizer} from './png.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 export function assetUrl(value) {
   let url;try{url=new URL(value);}catch{throw new CliError('INVALID_IMAGE_URL','AST 图片链接无效。');}
   const host=url.hostname;
-  if(relaySource(url))return url;
+  if(relaySource(url)) {
+    // The relay signature covers the expiry and source, so both production hosts can serve it.
+    if(url.origin===WEBSITE_ORIGIN&&relayOrigin()===DEFAULT_ORIGIN)
+      return new URL(url.pathname+url.search,DEFAULT_ORIGIN);
+    return url;
+  }
   const allowed=host==='figma.com'||host.endsWith('.figma.com')||host.endsWith('.figmausercontent.com')||
     /^figma-[a-z0-9-]+\.s3(?:[.-][a-z0-9-]+)*\.amazonaws\.com$/.test(host);
   if(url.protocol!=='https:'||url.username||url.password||url.port||!allowed)
@@ -16,10 +21,12 @@ export function assetUrl(value) {
   return url;
 }
 // 国内网络下服务端把 Figma 图片地址换成 MelonBuild 的转发地址：/api/preview-image-v4/<过期>/<签名>/<原地址 base64url>
-const relayHost=()=>{try{return new URL(process.env.MELONBUILD_API_URL??DEFAULT_ORIGIN).host;}catch{return new URL(DEFAULT_ORIGIN).host;}};
+const relayOrigin=()=>{try{return new URL(process.env.MELONBUILD_API_URL??DEFAULT_ORIGIN).origin;}catch{return DEFAULT_ORIGIN;}};
 /** 转发地址里编码的 Figma 原地址；不是转发地址返回 null */
 export function relaySource(url) {
-  if(url.protocol!=='https:'||url.host!==relayHost())return null;
+  const origin=relayOrigin();
+  if(url.protocol!=='https:'||url.username||url.password||
+     (url.origin!==origin&&!(origin===DEFAULT_ORIGIN&&url.origin===WEBSITE_ORIGIN)))return null;
   const m=url.pathname.match(/^\/api\/preview-image-v4\/\d+\/[A-Za-z0-9_-]+\/([A-Za-z0-9_-]+)$/);
   if(!m)return null;
   try{const source=Buffer.from(m[1],'base64url').toString('utf8');return /^https:\/\//.test(source)?source:null;}catch{return null;}

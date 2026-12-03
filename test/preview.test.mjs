@@ -33,13 +33,13 @@ test('转发地址失败时直连 Figma 原地址；原图失效（403）不重�
   const source='https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/a';
   const relay='https://www.melonbuild.com/api/preview-image-v4/1900000000/sig_x/'+Buffer.from(source).toString('base64url');
   const seen=[];
-  const down=async u=>{seen.push(new URL(u).host);if(new URL(u).host==='www.melonbuild.com')throw new TypeError('fetch failed');return new Response('ok',{headers:{'content-type':'image/png'}});};
+  const down=async u=>{seen.push(new URL(u).host);if(new URL(u).host==='api.melonbuild.com')throw new TypeError('fetch failed');return new Response('ok',{headers:{'content-type':'image/png'}});};
   const r=await download(relay,{fetchImpl:down});
-  assert.equal(String(r.data),'ok');assert.deepEqual(seen,['www.melonbuild.com','figma-alpha-api.s3.us-west-2.amazonaws.com']);
+  assert.equal(String(r.data),'ok');assert.deepEqual(seen,['api.melonbuild.com','figma-alpha-api.s3.us-west-2.amazonaws.com']);
   seen.length=0;
   const gone=async u=>{seen.push(new URL(u).host);return new Response('',{status:403});};
   await assert.rejects(download(relay,{fetchImpl:gone}),/403/);
-  assert.deepEqual(seen,['www.melonbuild.com']);
+  assert.deepEqual(seen,['api.melonbuild.com']);
   // 转发地址里编码的不是 Figma 地址：拒绝
   const evil='https://www.melonbuild.com/api/preview-image-v4/1900000000/sig_x/'+Buffer.from('https://evil.example.com/a.png').toString('base64url');
   await assert.rejects(download(evil,{fetchImpl:down}),/仅支持/);

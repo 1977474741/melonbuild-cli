@@ -6,7 +6,7 @@ import {createHash,randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {hostname} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
-import {CliError,createApi,apiOrigin,DEFAULT_ORIGIN} from './api.mjs';
+import {CliError,createApi,apiOrigin,browserOrigin,DEFAULT_ORIGIN,WEBSITE_ORIGIN} from './api.mjs';
 import {configDirectory,loadCredential,saveCredential,clearCredential,atomicWrite,preflight} from './storage.mjs';
 import {localizeImages,imageLinks,localizeHtmlImages,htmlImageLinks} from './assets.mjs';
 import {preview} from './preview.mjs';
@@ -64,7 +64,7 @@ node-html 同样按这份设计的 AST 体积计限。
 请用图像工具查看图片，避免把 SVG 源码或 base64 读入模型上下文。
 有效服务端结果缓存命中不扣次数；补下载图片不调用 AST 接口。
 node-summary 设计摘要不限次数，不占试用额度。
-订阅：${DEFAULT_ORIGIN}/subscribe
+订阅：${WEBSITE_ORIGIN}/subscribe
 `;
 function openBrowser(url) {
   const command=process.platform==='darwin'?['open',[url]]:process.platform==='win32'?['rundll32.exe',['url.dll,FileProtocolHandler',url]]:['xdg-open',[url]];
@@ -144,7 +144,7 @@ async function main() {
     const codeVerifier=randomBytes(32).toString('base64url'),codeChallenge=createHash('sha256').update(codeVerifier).digest('base64url');
     const pending=await api('/api/cli/auth/start',{codeChallenge},{timeoutMs:30000});
     const verification=new URL(pending.verificationUri);
-    if(verification.origin!==origin||verification.pathname!=='/api/cli/authorize'||!/^[A-F0-9]{10}$/.test(pending.userCode)||!/^[A-Za-z0-9_-]{43}$/.test(pending.deviceCode))throw new CliError('INVALID_RESPONSE','服务返回的登录信息无效。');
+    if(verification.origin!==browserOrigin(origin)||verification.username||verification.password||verification.pathname!=='/api/cli/authorize'||!/^[A-F0-9]{10}$/.test(pending.userCode)||!/^[A-Za-z0-9_-]{43}$/.test(pending.deviceCode))throw new CliError('INVALID_RESPONSE','服务返回的登录信息无效。');
     const named=pending.deviceNamesSupported===true;
     if(custom!==undefined&&!named)throw new CliError('CLI_DEVICE_NAMES_UNAVAILABLE','此服务暂不支持设置 CLI 设备名称。');
     const priorToken=named&&saved?.origin===origin&&/^mb_cli_[A-Za-z0-9_-]{43}$/.test(saved.token)&&Date.parse(saved.expiresAt)>Date.now()
@@ -282,7 +282,7 @@ main().catch(error=>{
   const canceled=controller.signal.aborted;
   const code=canceled?'CANCELED':error.code||'CLI_ERROR',message=canceled?'操作已取消。':error.message;
   const details={code,message,...(error.requestId?{requestId:error.requestId}:{}),...(error.retryAfter?{retryAfter:error.retryAfter}:{}),
-    ...(error.limit?{limit:error.limit}:{}),...(error.subscriptionUrl?{subscriptionUrl:error.subscriptionUrl}:['FREE_QUOTA_EXHAUSTED','FREE_AST_TOO_LARGE'].includes(code)?{subscriptionUrl:DEFAULT_ORIGIN+'/subscribe'}:{})};
+    ...(error.limit?{limit:error.limit}:{}),...(error.subscriptionUrl?{subscriptionUrl:error.subscriptionUrl}:['FREE_QUOTA_EXHAUSTED','FREE_AST_TOO_LARGE'].includes(code)?{subscriptionUrl:WEBSITE_ORIGIN+'/subscribe'}:{})};
   if(machine)console.error(JSON.stringify({error:details}));
   else {
     console.error('['+code+'] '+message);
